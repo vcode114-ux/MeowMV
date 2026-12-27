@@ -1,0 +1,32 @@
+# Dependencies / runtime (not used by the app, kept for safety)
+node_modules/
+node/
+
+# User data (never commit personal library, audio, covers, lyrics or exports)
+data/
+output/
+*.mp4
+*.mp3
+*.wav
+*.flac
+*.m4a
+*.aac
+*.ogg
+*.opus
+*.lrc
+*.srt
+
+# Local caches and OS noise
+__pycache__/
+*.pyc
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+
+# Keep bundled demo assets and docs screenshots
+!demo/*.mp3
+!demo/*.lrc
+!demo/*.jpg
