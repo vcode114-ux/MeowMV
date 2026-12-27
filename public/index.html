@@ -341,12 +341,14 @@
               </div>
               <label class="field"><span>编码器</span>
                 <select data-setting="output.encoder">
-                  <option value="auto">自动（CPU x264，推荐）</option>
-                  <option value="qsv">Intel QSV（需硬件支持，可能更慢）</option>
+                  <option value="auto">自动（NVIDIA 可用时用 NVENC，否则 CPU x264）</option>
+                  <option value="nvenc">NVIDIA NVENC（需 NVIDIA 显卡支持）</option>
+                  <option value="qsv">Intel QSV（需 Intel 核显支持）</option>
                   <option value="x264">CPU x264（兼容）</option>
                 </select>
               </label>
-              <p class="hint">1080p 约 2–3 倍实时；急用可切 720p +「最快」+ CRF 24。</p>
+              <p class="hint" id="encoderStatus">正在检测硬件编码器…</p>
+              <p class="hint">NVENC 把画面编码交给 NVIDIA 显卡，合成、字幕和模糊仍由 CPU 处理。预览始终用 CPU；导出时硬件编码失败会自动退回 CPU x264。急用可切 720p +「最快」+ CRF 24。</p>
               <label class="field"><span>音频码率</span>
                 <select data-setting="output.audioBitrate">
                   <option value="128k">128 kbps</option>

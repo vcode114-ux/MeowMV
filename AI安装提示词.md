@@ -61,9 +61,10 @@ Get-FileHash .\node-v24.24.0-x64.msi  -Algorithm SHA256      # 应为 50f26ad6f4
    ```powershell
    Invoke-RestMethod http://127.0.0.1:7878/api/health | ConvertTo-Json -Depth 4
    ```
-   应看到 `ok: true`、`ffmpeg.available: true`。
+   应看到 `ok: true`、`ffmpeg.available: true`；`ffmpeg.encoders.nvenc` / `ffmpeg.encoders.qsv` 显示本机硬件编码检测结果（`available: true/false` 和原因，例如 NVIDIA P106 矿卡没有 NVENC 单元会显示不可用）。这是正常的，程序会自动使用 CPU x264。
 4. 页面上曲库是空的（这是全新包，没有我以前的记录），「模板」下拉有 7 套内置风格；点击「示例」可以导入自带演示歌曲《夜色信号》并预览。
 5. 如果做完整验证：选「示例」歌曲，点一次「生成预览」，几秒到几十秒后 `MeowMV\output\previews\` 里出现 `preview-*.mp4` 即表示渲染链路（自带 ffmpeg）正常。
+6. 如果电脑有较新的 NVIDIA 显卡（GTX 10 系列及以后、驱动正常）：在「输出」页把编码器设为「自动」或「NVIDIA NVENC」，状态行应显示「NVIDIA NVENC 可用」。没有 NVIDIA 显卡、显卡没有编码单元（P106 等矿卡）或驱动太旧时会显示不可用原因，程序自动用 CPU x264 导出，不影响使用；想用 NVENC 需要先更新 NVIDIA 官方驱动。
 
 ### 常见问题排查
 

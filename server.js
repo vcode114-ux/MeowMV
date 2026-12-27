@@ -7,7 +7,7 @@ import { DIRS, ROOT, abs, rel, isInside, ensureDirs } from './src/paths.js';
 import * as library from './src/library.js';
 import { renderSong } from './src/render.js';
 import { DEFAULT_SETTINGS, PRESETS, normalizeTemplate, presetById } from './src/templates.js';
-import { ffmpegPath, ffmpegVersion, ffmpegAvailable } from './src/ffmpeg.js';
+import { ffmpegPath, ffmpegVersion, ffmpegAvailable, detectHardwareEncoders } from './src/ffmpeg.js';
 import { publicFontList } from './src/fonts.js';
 import { parseMultipart, getBoundary } from './src/multipart.js';
 
@@ -50,8 +50,14 @@ const MIME = {
 };
 
 let customTemplates = loadTemplates();
-let ffmpegInfo = { path: ffmpegPath(), version: '检测中…', available: ffmpegAvailable() };
-const BUILD = '20261220a';
+let ffmpegInfo = {
+  path: ffmpegPath(), version: '检测中…', available: ffmpegAvailable(),
+  encoders: {
+    nvenc: { available: false, codec: 'h264_nvenc', label: 'NVIDIA NVENC', reason: '检测中…' },
+    qsv: { available: false, codec: 'h264_qsv', label: 'Intel QSV', reason: '检测中…' },
+  },
+};
+const BUILD = '20261227a';
 let browserOpened = false;
 
 function loadTemplates() {
@@ -145,6 +151,10 @@ function publicJob(job) {
     height: job.height || 0,
     duration: job.duration || 0,
     start: job.start || 0,
+    encoder: job.encoder || '',
+    encoderLabel: job.encoderLabel || '',
+    fallbackFrom: job.fallbackFrom || '',
+    fallbackReason: job.fallbackReason || '',
     templateId: job.templateId,
     templateName: job.templateName,
     createdAt: job.createdAt,
@@ -286,7 +296,13 @@ async function pumpQueue() {
     job.status = 'done';
     job.progress = 100;
     job.processed = result.duration;
-      job.message = job.mode === 'preview' ? '预览已生成' : '导出完成';
+      const encoderLabel = result.encoder === 'nvenc' ? 'NVIDIA NVENC'
+        : result.encoder === 'qsv' ? 'Intel QSV' : 'CPU x264';
+      job.message = job.mode === 'preview' ? '预览已生成' : (result.encoder === 'x264' ? '导出完成' : `导出完成 · ${encoderLabel}`);
+      job.encoder = result.encoder;
+      job.encoderLabel = encoderLabel;
+      job.fallbackFrom = result.fallbackFrom || '';
+      job.fallbackReason = result.fallbackReason || '';
     job.outFile = result.outFile;
     job.rel = result.rel;
     job.url = `/api/jobs/${encodeURIComponent(job.id)}/video`;
@@ -640,7 +656,7 @@ async function handleApi(req, res, pathname, urlObj) {
     return sendJson(res, 200, {
       app: {
         name: 'MeowMV',
-        version: '1.0.0',
+        version: '1.1.0',
         build: BUILD,
         startedAt: STARTED_AT.toISOString(),
         port: urlObj.port,
@@ -908,9 +924,10 @@ function listen(port, attempt = 0) {
   });
 }
 
-ffmpegVersion().then((version) => {
-  ffmpegInfo = { path: ffmpegPath(), version, available: ffmpegAvailable() };
+Promise.all([ffmpegVersion(), detectHardwareEncoders()]).then(([version, encoders]) => {
+  ffmpegInfo = { path: ffmpegPath(), version, available: ffmpegAvailable(), encoders };
   if (!ffmpegInfo.available) console.warn('[ffmpeg] 未找到可用的 ffmpeg，渲染会失败');
+  else console.log(`[ffmpeg] NVIDIA NVENC：${encoders.nvenc.available ? '可用' : `不可用（${encoders.nvenc.reason}）`}；Intel QSV：${encoders.qsv.available ? '可用' : `不可用（${encoders.qsv.reason}）`}`);
 });
 
 // 启动时清掉历史遗留的渲染缓存（此刻没有任务在跑），之后每 10 分钟兜底一次。

@@ -1,7 +1,7 @@
 /* MeowMV front end — no framework, no build step */
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-const APP_BUILD = '20261220a';
+const APP_BUILD = '20261227a';
 
 const state = {
   app: null,
@@ -37,6 +37,7 @@ const els = {
   statSongs: $('#statSongs'),
   statLyrics: $('#statLyrics'),
   ffmpegPill: $('#ffmpegPill'),
+  encoderStatus: $('#encoderStatus'),
   libraryHint: $('#libraryHint'),
   selectionCount: $('#selectionCount'),
   activeSongLabel: $('#activeSongLabel'),
@@ -494,6 +495,32 @@ function updateFfmpegPill() {
     els.ffmpegPill.textContent = 'ffmpeg 不可用';
     els.ffmpegPill.className = 'stat-pill ffmpeg-pill bad';
   }
+  updateEncoderStatus();
+}
+
+function updateEncoderStatus() {
+  if (!els.encoderStatus) return;
+  const enc = state.app?.ffmpeg?.encoders;
+  if (!enc) {
+    els.encoderStatus.textContent = '正在检测硬件编码器…';
+    return;
+  }
+  const nv = enc.nvenc || {};
+  const qsv = enc.qsv || {};
+  const nvText = nv.available
+    ? 'NVIDIA NVENC 可用'
+    : `NVIDIA NVENC 不可用（${nv.reason || '未检测到支持的显卡'}）`;
+  const qsvText = qsv.available ? 'QSV 可用' : 'QSV 不可用';
+  const choice = state.settings?.output?.encoder || 'auto';
+  const choiceText = {
+    auto: '当前选择：自动', nvenc: '当前选择：NVIDIA NVENC',
+    qsv: '当前选择：Intel QSV', x264: '当前选择：CPU x264（兼容）',
+  }[choice] || '当前选择：自动';
+  let outcome = '';
+  if (choice === 'auto') outcome = nv.available ? ' · 导出将使用 NVIDIA NVENC' : ' · 导出使用 CPU x264';
+  else if (choice === 'nvenc') outcome = nv.available ? ' · 导出将使用 NVIDIA NVENC' : ' · 导出时将自动退回 CPU x264';
+  else if (choice === 'qsv') outcome = qsv.available ? ' · 导出将使用 Intel QSV' : ' · 导出时将自动退回 CPU x264';
+  els.encoderStatus.textContent = `${choiceText}${outcome}。本机检测：${nvText}；${qsvText}。`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1242,6 +1269,7 @@ function loadTemplate(id, { quiet = false } = {}) {
   state.templateName = template.name || '未命名模板';
   state.settings = clone(template.settings);
   state.dirty = false;
+  updateEncoderStatus();
   updateTemplateLabel();
   syncSettingsControls();
   renderPresets();
@@ -1293,6 +1321,7 @@ function renderTemplateMenu() {
   $$('[data-template]', els.templateMenu).forEach((btn) => {
     btn.addEventListener('click', () => { loadTemplate(btn.dataset.template); els.templateMenu.hidden = true; });
   });
+  updateEncoderStatus();
   $$('[data-delete-template]', els.templateMenu).forEach((btn) => {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -1346,6 +1375,7 @@ function bindSettings() {
 function afterSettingChange(path) {
   state.dirty = true;
   updateTemplateLabel();
+  if (path === 'output.encoder') updateEncoderStatus();
   if (path === 'output.width' || path === 'output.height') {
     updateResolutionControls();
     resizeCanvas();
@@ -2415,7 +2445,12 @@ function renderJobs() {
     const icon = job.status === 'done' ? '✓' : job.status === 'error' ? '!' : job.status === 'canceled' ? '×' : job.status === 'running' ? '▶' : '·';
     let statusText = job.message || job.status;
     if (job.status === 'running') statusText = `${Math.round(pct)}% · ${fmtNumber(job.processed || 0)}s`;
-    if (job.status === 'done') statusText = `${job.width}×${job.height} · ${fmtNumber(job.duration || 0)}s`;
+    if (job.status === 'done') {
+      statusText = `${job.width}×${job.height} · ${fmtNumber(job.duration || 0)}s`;
+      const encText = job.encoder === 'nvenc' ? 'NVENC' : job.encoder === 'qsv' ? 'QSV' : job.encoder ? 'CPU x264' : '';
+      if (encText) statusText += ` · ${encText}`;
+      if (job.fallbackFrom) statusText += '（已自动回退）';
+    }
     if (job.status === 'queued' && state.queuePaused) statusText = '已暂停';
     const actions = [];
     if (job.status === 'queued' || job.status === 'running') actions.push(`<button data-job-action="cancel" data-job="${esc(job.id)}">取消</button>`);
@@ -2427,7 +2462,7 @@ function renderJobs() {
     return `<div class="job ${esc(job.status)}">
       <div class="job-icon">${icon}</div>
       <div class="job-main">
-        <div class="job-title">${esc(job.songTitle || '未命名')}<small>${job.mode === 'preview' ? '预览' : '导出'} · ${esc(job.templateName || '')}</small></div>
+        <div class="job-title" title="${job.fallbackFrom ? esc(`硬件编码（${job.fallbackFrom === 'nvenc' ? 'NVENC' : 'QSV'}）失败，已自动改用 CPU x264：${job.fallbackReason || ''}`) : ''}">${esc(job.songTitle || '未命名')}<small>${job.mode === 'preview' ? '预览' : '导出'} · ${esc(job.templateName || '')}</small></div>
         <div class="job-progress"><i style="width:${job.status === 'done' ? 100 : pct}%"></i></div>
       </div>
       <div class="job-status">${esc(statusText)}</div>
@@ -2470,12 +2505,16 @@ async function handleJobAction(action, jobId) {
 }
 
 function openPreview(job) {
+  const encText = job.encoder === 'nvenc' ? 'NVIDIA NVENC' : job.encoder === 'qsv' ? 'Intel QSV' : job.encoder ? 'CPU x264' : '';
+  const encLine = encText
+    ? `${job.fallbackFrom ? `原选 ${job.fallbackFrom === 'nvenc' ? 'NVENC' : 'QSV'} 失败，已自动回退到 ` : ''}${encText}`
+    : '';
   openModal({
     title: `预览 · ${job.songTitle}`,
     desc: `${job.mode === 'preview' ? '8 秒预览' : '导出成片'} · ${job.width}×${job.height} · ${job.duration}s`,
     wide: true,
     body: `<div class="modal-preview-wrap"><video controls autoplay playsinline preload="metadata" src="${esc(job.url)}"></video>
-      <div class="modal-preview-meta"><span>${esc(job.fileName || '')}</span><span>${esc(job.templateName || '')}</span></div></div>`,
+      <div class="modal-preview-meta"><span>${esc(job.fileName || '')}</span><span>${esc(job.templateName || '')}${encLine ? ` · ${esc(encLine)}` : ''}</span></div></div>`,
     footer: [
       { label: '打开文件夹', className: 'ghost', close: false, onClick: async () => { await api('/api/reveal', { method: 'POST', body: { path: job.outFile } }); } },
       { label: '关闭', className: 'primary', onClick: () => true },

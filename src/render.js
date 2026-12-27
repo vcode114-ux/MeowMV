@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, DIRS, abs, rel, safeName, uniquePath, isInside } from './paths.js';
-import { runFFmpeg, runRaw, ffmpegPath, qsvAvailable } from './ffmpeg.js';
+import { runFFmpeg, runRaw, ffmpegPath, detectHardwareEncoders } from './ffmpeg.js';
 import { parseLyricsFile, buildAss } from './lyrics.js';
 import { resolveFont } from './fonts.js';
 
@@ -669,6 +669,20 @@ export async function renderSong({ song, template, mode = 'export', jobId, onPro
   audioArgs.push('-movflags', '+faststart');
 
   const encoderArgs = (encoder) => {
+    if (encoder === 'nvenc') {
+      const preset = {
+        ultrafast: 'p1', veryfast: 'p2', fast: 'p3', medium: 'p4', slow: 'p5',
+      }[preview ? 'ultrafast' : settings.output.preset] || 'p4';
+      return [
+        '-c:v', 'h264_nvenc',
+        '-preset', preset,
+        '-tune', 'hq',
+        '-rc', 'vbr',
+        '-cq', String(preview ? 27 : Math.max(12, Math.min(34, Number(settings.output.crf) || 20))),
+        '-b:v', '0',
+        '-pix_fmt', 'yuv420p',
+      ];
+    }
     if (encoder === 'qsv') {
       return [
         '-c:v', 'h264_qsv',
@@ -686,12 +700,23 @@ export async function renderSong({ song, template, mode = 'export', jobId, onPro
     ];
   };
 
+  // 预览始终用 CPU x264（短片段、最快）；导出按用户选择或自动探测结果走硬件编码。
+  const requested = settings.output.encoder;
   let encoder = 'x264';
-  if (!preview && settings.output.encoder === 'qsv' && await qsvAvailable()) {
-    encoder = 'qsv';
+  let preflightFallback = '';
+  if (!preview && ['nvenc', 'auto', 'qsv'].includes(requested)) {
+    const hw = await detectHardwareEncoders();
+    const target = requested === 'auto' ? 'nvenc' : requested;
+    if (hw[target]?.available) {
+      encoder = target;
+    } else if (requested !== 'auto') {
+      // 用户明确选了硬件编码器但本机不可用：直接走 CPU，并在任务里标明回退原因。
+      preflightFallback = hw[target]?.reason || `${hw[target]?.label || target} 不可用`;
+    }
   }
-  const attempts = encoder === 'qsv' ? ['qsv', 'x264'] : ['x264'];
+  const attempts = encoder === 'x264' ? ['x264'] : [encoder, 'x264'];
   let lastError;
+  let fallbackReason = '';
   for (const attempt of attempts) {
     const args = [...baseArgs, ...encoderArgs(attempt), ...audioArgs, outFile];
     try {
@@ -720,13 +745,16 @@ export async function renderSong({ song, template, mode = 'export', jobId, onPro
         mode,
         workDir,
         encoder: attempt,
+        fallbackFrom: attempt === 'x264' ? (fallbackReason ? encoder : preflightFallback ? requested : '') : '',
+        fallbackReason: attempt === 'x264' ? (fallbackReason || preflightFallback) : '',
         staticBase: baseReady,
         staged: stageOutside,
       };
     } catch (err) {
       lastError = err;
-      if (attempt === 'qsv') {
-        // 硬件编码在个别分辨率/驱动上会失败，自动退回 CPU，不中断批量任务。
+      if (attempt === 'nvenc' || attempt === 'qsv') {
+        // 硬件编码在个别分辨率/驱动/并发占用上会失败，自动退回 CPU，不中断批量任务。
+        fallbackReason = String(err?.message || err).trim().split(/\r?\n/).slice(0, 3).join(' ').slice(0, 300);
         continue;
       }
       try {

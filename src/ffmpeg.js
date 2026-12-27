@@ -57,22 +57,82 @@ export function runRaw(bin, args, { cwd, timeout = 30000 } = {}) {
   });
 }
 
-let qsvCache;
-// QSV 只用于导出加速；用一个 0.1 秒的测试帧确认当前机器真的能用，
-// 避免某些 Windows 机器虽然带 h264_qsv 编码器但一开就失败。
-export async function qsvAvailable() {
-  if (qsvCache !== undefined) return qsvCache;
+const HW_ENCODERS = {
+  nvenc: {
+    codec: 'h264_nvenc', label: 'NVIDIA NVENC',
+    testArgs: ['-c:v', 'h264_nvenc', '-preset', 'p3', '-tune', 'hq', '-rc', 'vbr', '-cq', '23', '-b:v', '0', '-pix_fmt', 'yuv420p'],
+  },
+  qsv: {
+    codec: 'h264_qsv', label: 'Intel QSV',
+    testArgs: ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-look_ahead', '0', '-pix_fmt', 'yuv420p'],
+  },
+};
+
+function hardwareFailureReason(name, stderr) {
+  const text = String(stderr || '');
+  const label = HW_ENCODERS[name].label;
+  if (/Unknown encoder|Encoder .* not found/i.test(text)) return `自带 ffmpeg 不包含 ${label} 编码器`;
+  if (name === 'nvenc') {
+    if (/Driver does not support|minimum required Nvidia driver|driver .* too old/i.test(text)) return 'NVIDIA 驱动版本过低，请更新显卡驱动';
+    if (/OpenEncodeSessionEx failed|No capable devices found|no encode device|unsupported device/i.test(text)) {
+      return '未检测到可用的 NVENC 硬件（显卡没有编码单元，例如 P106/P104 矿卡、部分低端卡，或驱动不支持）';
+    }
+    if (/Cannot load|not found|LoadLibrary/i.test(text)) return '无法加载 NVIDIA 编码驱动（请确认显卡驱动已正确安装）';
+  }
+  if (name === 'qsv') {
+    if (/Error initializing output stream|Error while opening encoder|Device creation failed|MFX/i.test(text)) {
+      return '未检测到可用的 Intel QSV 硬件（需要 Intel 核显 / Arc 与驱动）';
+    }
+  }
+  const line = text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).find((s) => /error|failed|invalid|unsupported|not found/i.test(s));
+  return line ? line.slice(0, 160) : `${label} 不可用`;
+}
+
+// 硬件编码器只用于导出加速。用一个 0.1 秒的测试帧真正编码一次，
+// 避免“ffmpeg 列表里有 h264_nvenc / h264_qsv，但显卡没有编码单元或驱动不支持”的情况。
+async function probeHardwareEncoder(name) {
+  const def = HW_ENCODERS[name];
   try {
     const result = await runRaw(ffmpegPath(), [
       '-hide_banner', '-loglevel', 'error',
       '-f', 'lavfi', '-i', 'color=black:s=320x240:d=0.1',
-      '-c:v', 'h264_qsv', '-f', 'null', '-',
-    ], { timeout: 12000 });
-    qsvCache = result.code === 0;
-  } catch {
-    qsvCache = false;
+      ...def.testArgs, '-f', 'null', '-',
+    ], { timeout: 15000 });
+    if (result.code === 0) return { available: true, codec: def.codec, label: def.label, reason: '' };
+    return { available: false, codec: def.codec, label: def.label, reason: hardwareFailureReason(name, result.stderr) };
+  } catch (err) {
+    const timedOut = /超时/.test(String(err?.message || ''));
+    return {
+      available: false, codec: def.codec, label: def.label,
+      reason: timedOut ? `${def.label} 检测超时（驱动无响应）` : hardwareFailureReason(name, err?.message),
+    };
   }
-  return qsvCache;
+}
+
+let hardwareCache;
+export function detectHardwareEncoders() {
+  if (!hardwareCache) {
+    const skip = { available: false, codec: '', label: '', reason: 'ffmpeg 不可用' };
+    hardwareCache = ffmpegAvailable()
+      ? Promise.all([probeHardwareEncoder('nvenc'), probeHardwareEncoder('qsv')])
+        .then(([nvenc, qsv]) => ({ nvenc, qsv }))
+        .catch(() => ({ nvenc: { ...skip, codec: HW_ENCODERS.nvenc.codec, label: HW_ENCODERS.nvenc.label }, qsv: { ...skip, codec: HW_ENCODERS.qsv.codec, label: HW_ENCODERS.qsv.label } }))
+      : Promise.resolve({
+        nvenc: { ...skip, codec: HW_ENCODERS.nvenc.codec, label: HW_ENCODERS.nvenc.label },
+        qsv: { ...skip, codec: HW_ENCODERS.qsv.codec, label: HW_ENCODERS.qsv.label },
+      });
+  }
+  return hardwareCache;
+}
+
+export async function hardwareEncoderAvailable(name) {
+  if (!HW_ENCODERS[name]) return false;
+  const all = await detectHardwareEncoders();
+  return Boolean(all[name]?.available);
+}
+
+export async function qsvAvailable() {
+  return hardwareEncoderAvailable('qsv');
 }
 
 function parseDuration(text) {

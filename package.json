@@ -1,6 +1,6 @@
 {
   "name": "meowmv",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "MeowMV / 喵影 — 批量歌词音乐视频生成器",

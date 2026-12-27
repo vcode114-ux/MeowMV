@@ -262,7 +262,7 @@ export function normalizeTemplate(template) {
   out.output.height = clampInt(out.output.height, 320, 3840, 1080);
   out.output.fps = clampInt(out.output.fps, 12, 60, 30);
   out.output.crf = clampInt(out.output.crf, 12, 34, 20);
-  if (!['auto', 'x264', 'qsv'].includes(out.output.encoder)) out.output.encoder = 'auto';
+  if (!['auto', 'x264', 'nvenc', 'qsv'].includes(out.output.encoder)) out.output.encoder = 'auto';
   out.cover.size = clampNum(out.cover.size, 0.18, 0.9, 0.52);
   out.cover.radius = clampInt(out.cover.radius, 0, 200, 32);
   out.cover.shadow = clampNum(out.cover.shadow, 0, 1, 0.35);
