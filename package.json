@@ -1,0 +1,14 @@
+{
+  "name": "meowmv",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MeowMV / 喵影 — 批量歌词音乐视频生成器",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
